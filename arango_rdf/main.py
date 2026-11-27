@@ -406,7 +406,12 @@ class ArangoRDF(AbstractArangoRDF):
         return self.__rdf_graph
 
     def arangodb_documents_to_rdf(
-        self, name: str, documents: Iterable[Json], rdf_graph: RDFGraph
+        self,
+        name: str,
+        documents: Iterable[Json],
+        rdf_graph: RDFGraph,
+        *,
+        ignored_attributes: Optional[Set[str]] = None,
     ) -> RDFGraph:
         """Add RDF statements from an iterable of ArangoDB vertices and edges.
 
@@ -414,8 +419,16 @@ class ArangoRDF(AbstractArangoRDF):
         document must have an ``_id`` of the form ``collection/key`` and a
         matching ``_key``. Edges must have ``_from`` and ``_to`` referencing
         vertices in the same iterable. The supplied graph is populated and returned.
+
+        Use ``ignored_attributes`` to omit top-level document properties.
+        Identity, endpoints, and RDF metadata are preserved.
         """
         self.__prepare_adb_export(name, rdf_graph)
+        reserved_attributes = self.adb_key_blacklist | {
+            self.__rdf_lang_attr,
+            self.__rdf_datatype_attr,
+        }
+        attributes_to_remove = (ignored_attributes or set()) - reserved_attributes
         collection_uris: Dict[str, URIRef] = {}
         pending_edges: List[Tuple[int, Json, str]] = []
 
@@ -431,6 +444,13 @@ class ArangoRDF(AbstractArangoRDF):
             collection, _, key = document_id.partition("/")
             if not collection or not key or "/" in key or key != document.get("_key"):
                 raise ValueError(row_error)
+
+            if document.keys() & attributes_to_remove:
+                document = {
+                    key: value
+                    for key, value in document.items()
+                    if key not in attributes_to_remove
+                }
 
             if collection not in collection_uris:
                 collection_uris[collection] = self.__bind_adb_export_collection(

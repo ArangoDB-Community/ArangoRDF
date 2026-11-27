@@ -61,7 +61,12 @@ class AbstractArangoRDF(ABC):
         raise NotImplementedError  # pragma: no cover
 
     def arangodb_documents_to_rdf(
-        self, name: str, documents: Iterable[Json], rdf_graph: RDFGraph
+        self,
+        name: str,
+        documents: Iterable[Json],
+        rdf_graph: RDFGraph,
+        *,
+        ignored_attributes: Optional[Set[str]] = None,
     ) -> RDFGraph:
         raise NotImplementedError  # pragma: no cover
 
