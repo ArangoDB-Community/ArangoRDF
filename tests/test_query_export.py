@@ -1,7 +1,7 @@
 from typing import Any
 
 import pytest
-from rdflib import Graph, Literal, Namespace, URIRef
+from rdflib import RDF, Graph, Literal, Namespace, URIRef
 
 from .conftest import adbrdf, db
 
@@ -114,3 +114,51 @@ def test_export_edge_uses_selected_literal_endpoint() -> None:
 
     namespace = Namespace(dict(graph.namespaces())["query_export"])
     assert set(graph) == {(namespace["people#alice"], namespace.knows, Literal(0))}
+
+
+@pytest.mark.parametrize(
+    "keep_since", [False, True], ids=["plain-triple", "edge-with-property"]
+)
+def test_export_rows_ignores_selected_attributes(keep_since: bool) -> None:
+    alice = {
+        "_id": "people/alice",
+        "_key": "alice",
+        "name": "Alice",
+        "type": "Person",
+    }
+    knows = {
+        "_id": "knows/ab",
+        "_key": "ab",
+        "_from": "people/alice",
+        "_to": "people/bob",
+        "type": "Friendship",
+    }
+    if keep_since:
+        knows["since"] = "2020"
+    rows = [alice, {"_id": "people/bob", "_key": "bob"}, knows]
+
+    graph = adbrdf.arangodb_documents_to_rdf(
+        "query_export", rows, Graph(), ignored_attributes={"type"}
+    )
+
+    namespace = Namespace(dict(graph.namespaces())["query_export"])
+    alice_uri = namespace["people#alice"]
+    bob_uri = namespace["people#bob"]
+    expected = {(alice_uri, namespace.name, Literal("Alice"))}
+    if keep_since:
+        edge_uri = namespace["knows#ab"]
+        expected.update(
+            {
+                (edge_uri, RDF.type, RDF.Statement),
+                (edge_uri, RDF.subject, alice_uri),
+                (edge_uri, RDF.predicate, namespace.knows),
+                (edge_uri, RDF.object, bob_uri),
+                (edge_uri, namespace.since, Literal("2020")),
+            }
+        )
+    else:
+        expected.add((alice_uri, namespace.knows, bob_uri))
+
+    assert set(graph) == expected
+    assert alice["type"] == "Person"
+    assert knows["type"] == "Friendship"
