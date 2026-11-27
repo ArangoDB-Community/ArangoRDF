@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from rdflib import Graph, Literal, Namespace, URIRef
 
-from .conftest import adbrdf
+from .conftest import adbrdf, db
 
 
 def test_export_vertex_rows() -> None:
@@ -40,3 +40,77 @@ def test_export_rejects_invalid_vertex_rows(row: Any) -> None:
 
     with pytest.raises(ValueError, match=r"Row 2:.*_id.*_key"):
         adbrdf.arangodb_documents_to_rdf("query_export", rows, Graph())
+
+
+@pytest.fixture
+def people_and_knows() -> None:
+    people = db.create_collection("people")
+    people.insert({"_key": "alice", "name": "Alice"})
+    people.insert({"_key": "bob", "name": "Bob"})
+    people.insert({"_key": "carol", "name": "Carol"})
+    knows = db.create_collection("knows", edge=True)
+    knows.insert({"_key": "ab", "_from": "people/alice", "_to": "people/bob"})
+
+
+def test_export_cursor_keeps_selected_vertices_and_edges(
+    people_and_knows: None,
+) -> None:
+    cursor = db.aql.execute(
+        """
+        FOR id IN ["knows/ab", "people/alice", "people/bob"]
+            RETURN DOCUMENT(id)
+        """,
+        batch_size=1,
+    )
+    assert cursor.batch()[0]["_id"] == "knows/ab"
+    assert cursor.has_more()
+
+    graph = Graph()
+    assert adbrdf.arangodb_documents_to_rdf("query_export", cursor, graph) is graph
+
+    namespace = Namespace(dict(graph.namespaces())["query_export"])
+    alice = namespace["people#alice"]
+    bob = namespace["people#bob"]
+    assert set(graph) == {
+        (alice, namespace.name, Literal("Alice")),
+        (bob, namespace.name, Literal("Bob")),
+        (alice, namespace.knows, bob),
+    }
+
+
+def test_export_edge_rejects_missing_endpoint(people_and_knows: None) -> None:
+    cursor = db.aql.execute(
+        """
+        FOR id IN ["knows/ab", "people/alice"]
+            RETURN DOCUMENT(id)
+        """,
+        batch_size=1,
+    )
+
+    with pytest.raises(ValueError, match=r"Row 1:.*_to.*people/bob"):
+        adbrdf.arangodb_documents_to_rdf("query_export", cursor, Graph())
+
+
+@pytest.mark.parametrize("endpoint", [{}, {"_to": None}, {"_to": "bob"}])
+def test_export_edge_rejects_invalid_endpoint(endpoint: Any) -> None:
+    edge = {"_id": "knows/ab", "_key": "ab", "_from": "people/alice", **endpoint}
+
+    with pytest.raises(ValueError, match=r"Row 1:.*_to.*collection/key"):
+        adbrdf.arangodb_documents_to_rdf("query_export", [edge], Graph())
+
+
+def test_export_edge_uses_selected_literal_endpoint() -> None:
+    rows = [
+        {
+            "_id": "knows/ab",
+            "_key": "ab",
+            "_from": "people/alice",
+            "_to": "values/zero",
+        },
+        {"_id": "people/alice", "_key": "alice"},
+        {"_id": "values/zero", "_key": "zero", "_rdftype": "Literal", "_value": 0},
+    ]
+    graph = adbrdf.arangodb_documents_to_rdf("query_export", rows, Graph())
+
+    namespace = Namespace(dict(graph.namespaces())["query_export"])
+    assert set(graph) == {(namespace["people#alice"], namespace.knows, Literal(0))}

@@ -408,14 +408,16 @@ class ArangoRDF(AbstractArangoRDF):
     def arangodb_documents_to_rdf(
         self, name: str, documents: Iterable[Json], rdf_graph: RDFGraph
     ) -> RDFGraph:
-        """Add RDF statements from an iterable of ArangoDB vertex documents.
+        """Add RDF statements from an iterable of ArangoDB vertices and edges.
 
         The export name determines the namespace for generated URIs. Each
         document must have an ``_id`` of the form ``collection/key`` and a
-        matching ``_key``. The supplied graph is populated and returned.
+        matching ``_key``. Edges must have ``_from`` and ``_to`` referencing
+        vertices in the same iterable. The supplied graph is populated and returned.
         """
         self.__prepare_adb_export(name, rdf_graph)
         collection_uris: Dict[str, URIRef] = {}
+        pending_edges: List[Tuple[int, Json, str]] = []
 
         for row_number, document in enumerate(documents, start=1):
             row_error = (
@@ -430,14 +432,36 @@ class ArangoRDF(AbstractArangoRDF):
             if not collection or not key or "/" in key or key != document.get("_key"):
                 raise ValueError(row_error)
 
-            if "_from" in document or "_to" in document:
-                raise ValueError(f"Row {row_number}: expected a vertex document")
-
             if collection not in collection_uris:
                 collection_uris[collection] = self.__bind_adb_export_collection(
                     collection
                 )
+
+            if "_from" in document or "_to" in document:
+                for field in ("_from", "_to"):
+                    endpoint = document.get(field)
+                    if not isinstance(endpoint, str) or not re.fullmatch(
+                        r"[^/]+/[^/]+", endpoint
+                    ):
+                        raise ValueError(
+                            f"Row {row_number}: edge {document_id!r} requires {field} "
+                            "in collection/key form"
+                        )
+                pending_edges.append((row_number, document, collection))
+                continue
+
             self.__process_adb_vertex(document, collection, collection_uris[collection])
+
+        for row_number, edge, collection in pending_edges:
+            for field in ("_from", "_to"):
+                endpoint = edge[field]
+                if endpoint not in self.__term_map:
+                    raise ValueError(
+                        f"Row {row_number}: edge {edge['_id']!r} references {field} "
+                        f"vertex {endpoint!r}, which is missing from the input"
+                    )
+
+            self.__process_adb_edge(edge, collection, collection_uris[collection])
 
         return rdf_graph
 
@@ -2099,7 +2123,7 @@ class ArangoRDF(AbstractArangoRDF):
         :return: The RDF Term representing the ArangoDB document
         :rtype: URIRef | BNode | Literal
         """
-        if term := self.__term_map.get(doc_id):
+        if (term := self.__term_map.get(doc_id)) is not None:
             return term
 
         # Expensive, but what else can we do?
