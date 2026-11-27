@@ -7,7 +7,18 @@ from ast import literal_eval
 from collections import defaultdict
 from datetime import date, time
 from pathlib import Path
-from typing import Any, Callable, DefaultDict, Dict, List, Optional, Set, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    DefaultDict,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Union,
+)
 
 import farmhash
 from arango.collection import StandardCollection
@@ -316,76 +327,19 @@ class ArangoRDF(AbstractArangoRDF):
             msg = "**ignored_attributes** cannot be used if **explicit_metagraph** is True"  # noqa: E501
             raise ValueError(msg)
 
-        list_conversion_modes = {"serialize", "collection", "container", "static"}
-        if list_conversion_mode not in list_conversion_modes:
-            msg = f"Invalid **list_conversion_mode** parameter: {list_conversion_mode}"
-            raise ValueError(msg)
-
-        if dict_conversion_mode not in {"serialize", "static"}:
-            msg = f"Invalid **dict_conversion_mode** parameter: {dict_conversion_mode}"
-            raise ValueError(msg)
-
-        self.__rdf_graph = rdf_graph
-        self.__graph_supports_quads = isinstance(self.__rdf_graph, RDFConjunctiveGraph)
-
-        self.__graph_ns = f"{self.db._conn._url_prefixes[0]}/{name}"
-        self.__rdf_graph.bind("adb", self.__adb_ns)
-        self.__rdf_graph.bind(name, f"{self.__graph_ns}/")
-
-        self.__list_conversion = list_conversion_mode
-        self.__dict_conversion = dict_conversion_mode
-        self.__infer_type_from_adb_v_col = infer_type_from_adb_v_col
-        self.__include_adb_v_col_statements = include_adb_v_col_statements
-        self.__include_adb_v_key_statements = include_adb_v_key_statements
-        self.__include_adb_e_key_statements = include_adb_e_key_statements
-
-        # Maps ArangoDB Document IDs to RDFLib Terms (i.e URIRef, Literal, BNode)
-        self.__term_map: Dict[str, RDFTerm] = {}
-
-        # Maps ArangoDB Document IDs to URIRefs
-        # Essential for preserving the original URIs of ArangoDB
-        # Document Properties that were once in an RDF Graph
-        self.__uri_map: Dict[str, URIRef] = {}
-
-        # Set of keys to ignore when "unpacking" ArangoDB Documents
-        self.adb_key_blacklist = {
-            "_id",
-            "_key",
-            "_rev",
-            "_from",
-            "_to",
-            self.__rdf_type_attr,
-            self.__rdf_uri_attr,
-            self.__rdf_value_attr,
-            self.__rdf_label_attr,
-            self.__rdf_sub_graph_uri_attr,
-        }
+        self.__prepare_adb_export(
+            name,
+            rdf_graph,
+            list_conversion_mode=list_conversion_mode,
+            dict_conversion_mode=dict_conversion_mode,
+            infer_type_from_adb_v_col=infer_type_from_adb_v_col,
+            include_adb_v_col_statements=include_adb_v_col_statements,
+            include_adb_v_key_statements=include_adb_v_key_statements,
+            include_adb_e_key_statements=include_adb_e_key_statements,
+            namespace_collection_name=namespace_collection_name,
+        )
 
         adb_e_cols = set(metagraph.get("edgeCollections", {}))
-
-        #######################
-        # PGT: Round-Tripping #
-        #######################
-
-        # Map the labels of the Property Collection to their corresponding URIs
-        # e.g has_friend --> http://example.com/has_friend
-        if self.db.has_collection("Property"):
-            doc: Json
-            for doc in self.db.collection("Property"):
-                if doc.keys() >= {self.__rdf_uri_attr, self.__rdf_label_attr}:
-                    # TODO: What if 2+ URIs have the same local name?
-                    self.__uri_map[doc[self.__rdf_label_attr]] = URIRef(
-                        doc[self.__rdf_uri_attr]
-                    )
-
-        # Re-bind the namespace prefixes of **rdf_graph**
-        if namespace_collection_name:
-            if not self.db.has_collection(namespace_collection_name):
-                m = f"Namespace Collection '{namespace_collection_name}' does not exist"  # noqa: E501
-                raise ValueError(m)
-
-            for doc in self.db.collection(namespace_collection_name):
-                self.__rdf_graph.bind(doc["prefix"], doc["uri"])
 
         ######################
         # Vertex Collections #
@@ -397,9 +351,7 @@ class ArangoRDF(AbstractArangoRDF):
 
             logger.debug(f"Preparing '{v_col}' vertices")
 
-            v_col_namespace = f"{self.__graph_ns}/{v_col}"
-            v_col_uri = URIRef(v_col_namespace)
-            self.__rdf_graph.bind(v_col, f"{v_col_namespace}#")
+            v_col_uri = self.__bind_adb_export_collection(v_col)
 
             # 1. Fetch ArangoDB vertices
             v_col_cursor, v_col_size = self.__fetch_adb_docs(
@@ -428,9 +380,7 @@ class ArangoRDF(AbstractArangoRDF):
         for e_col, atribs in metagraph.get("edgeCollections", {}).items():
             logger.debug(f"Preparing '{e_col}' edges")
 
-            e_col_namespace = f"{self.__graph_ns}/{e_col}"
-            e_col_uri = URIRef(e_col_namespace)
-            self.__rdf_graph.bind(e_col, f"{e_col_namespace}#")
+            e_col_uri = self.__bind_adb_export_collection(e_col)
 
             # 1. Fetch ArangoDB edges
             e_col_cursor, e_col_size = self.__fetch_adb_docs(
@@ -454,6 +404,42 @@ class ArangoRDF(AbstractArangoRDF):
 
         logger.info(f"Created RDF '{name}' Graph")
         return self.__rdf_graph
+
+    def arangodb_documents_to_rdf(
+        self, name: str, documents: Iterable[Json], rdf_graph: RDFGraph
+    ) -> RDFGraph:
+        """Add RDF statements from an iterable of ArangoDB vertex documents.
+
+        The export name determines the namespace for generated URIs. Each
+        document must have an ``_id`` of the form ``collection/key`` and a
+        matching ``_key``. The supplied graph is populated and returned.
+        """
+        self.__prepare_adb_export(name, rdf_graph)
+        collection_uris: Dict[str, URIRef] = {}
+
+        for row_number, document in enumerate(documents, start=1):
+            row_error = (
+                f"Row {row_number}: expected an ArangoDB document with "
+                "_id (collection/key) and a matching _key"
+            )
+            document_id = document.get("_id") if isinstance(document, dict) else None
+            if not isinstance(document_id, str):
+                raise ValueError(row_error)
+
+            collection, _, key = document_id.partition("/")
+            if not collection or not key or "/" in key or key != document.get("_key"):
+                raise ValueError(row_error)
+
+            if "_from" in document or "_to" in document:
+                raise ValueError(f"Row {row_number}: expected a vertex document")
+
+            if collection not in collection_uris:
+                collection_uris[collection] = self.__bind_adb_export_collection(
+                    collection
+                )
+            self.__process_adb_vertex(document, collection, collection_uris[collection])
+
+        return rdf_graph
 
     def arangodb_collections_to_rdf(
         self,
@@ -1727,6 +1713,93 @@ class ArangoRDF(AbstractArangoRDF):
     ############################
     # Private: ArangoDB -> RDF #
     ############################
+
+    def __prepare_adb_export(
+        self,
+        name: str,
+        rdf_graph: RDFGraph,
+        *,
+        list_conversion_mode: str = "static",
+        dict_conversion_mode: str = "static",
+        infer_type_from_adb_v_col: bool = False,
+        include_adb_v_col_statements: bool = False,
+        include_adb_v_key_statements: bool = False,
+        include_adb_e_key_statements: bool = False,
+        namespace_collection_name: Optional[str] = None,
+    ) -> None:
+        list_conversion_modes = {"serialize", "collection", "container", "static"}
+        if list_conversion_mode not in list_conversion_modes:
+            msg = f"Invalid **list_conversion_mode** parameter: {list_conversion_mode}"
+            raise ValueError(msg)
+
+        if dict_conversion_mode not in {"serialize", "static"}:
+            msg = f"Invalid **dict_conversion_mode** parameter: {dict_conversion_mode}"
+            raise ValueError(msg)
+
+        self.__rdf_graph = rdf_graph
+        self.__graph_supports_quads = isinstance(self.__rdf_graph, RDFConjunctiveGraph)
+
+        self.__graph_ns = f"{self.db._conn._url_prefixes[0]}/{name}"
+        self.__rdf_graph.bind("adb", self.__adb_ns)
+        self.__rdf_graph.bind(name, f"{self.__graph_ns}/")
+
+        self.__list_conversion = list_conversion_mode
+        self.__dict_conversion = dict_conversion_mode
+        self.__infer_type_from_adb_v_col = infer_type_from_adb_v_col
+        self.__include_adb_v_col_statements = include_adb_v_col_statements
+        self.__include_adb_v_key_statements = include_adb_v_key_statements
+        self.__include_adb_e_key_statements = include_adb_e_key_statements
+
+        # Maps ArangoDB Document IDs to RDFLib Terms (i.e URIRef, Literal, BNode)
+        self.__term_map: Dict[str, RDFTerm] = {}
+
+        # Maps ArangoDB Document IDs to URIRefs
+        # Essential for preserving the original URIs of ArangoDB
+        # Document Properties that were once in an RDF Graph
+        self.__uri_map: Dict[str, URIRef] = {}
+
+        # Set of keys to ignore when "unpacking" ArangoDB Documents
+        self.adb_key_blacklist = {
+            "_id",
+            "_key",
+            "_rev",
+            "_from",
+            "_to",
+            self.__rdf_type_attr,
+            self.__rdf_uri_attr,
+            self.__rdf_value_attr,
+            self.__rdf_label_attr,
+            self.__rdf_sub_graph_uri_attr,
+        }
+
+        #######################
+        # PGT: Round-Tripping #
+        #######################
+
+        # Map the labels of the Property Collection to their corresponding URIs
+        # e.g has_friend --> http://example.com/has_friend
+        if self.db.has_collection("Property"):
+            doc: Json
+            for doc in self.db.collection("Property"):
+                if doc.keys() >= {self.__rdf_uri_attr, self.__rdf_label_attr}:
+                    # TODO: What if 2+ URIs have the same local name?
+                    self.__uri_map[doc[self.__rdf_label_attr]] = URIRef(
+                        doc[self.__rdf_uri_attr]
+                    )
+
+        # Re-bind the namespace prefixes of **rdf_graph**
+        if namespace_collection_name:
+            if not self.db.has_collection(namespace_collection_name):
+                m = f"Namespace Collection '{namespace_collection_name}' does not exist"  # noqa: E501
+                raise ValueError(m)
+
+            for doc in self.db.collection(namespace_collection_name):
+                self.__rdf_graph.bind(doc["prefix"], doc["uri"])
+
+    def __bind_adb_export_collection(self, collection: str) -> URIRef:
+        collection_uri = f"{self.__graph_ns}/{collection}"
+        self.__rdf_graph.bind(collection, f"{collection_uri}#")
+        return URIRef(collection_uri)
 
     def __fetch_adb_docs(
         self,

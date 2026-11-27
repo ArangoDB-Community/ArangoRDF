@@ -2,14 +2,14 @@
 # -*- coding: utf-8 -*-
 
 from abc import ABC
-from typing import Any, Optional, Set, Tuple, Union
+from typing import Any, Iterable, Optional, Set, Tuple, Union
 
 from arango.graph import Graph as ADBGraph
 from rdflib import BNode
 from rdflib import Graph as RDFGraph
 from rdflib import URIRef
 
-from .typings import ADBMetagraph
+from .typings import ADBMetagraph, Json
 from .utils import Tree
 
 
@@ -58,6 +58,11 @@ class AbstractArangoRDF(ABC):
         include_adb_e_key_statements: bool,
         **adb_export_kwargs: Any,
     ) -> Tuple[RDFGraph, RDFGraph]:
+        raise NotImplementedError  # pragma: no cover
+
+    def arangodb_documents_to_rdf(
+        self, name: str, documents: Iterable[Json], rdf_graph: RDFGraph
+    ) -> RDFGraph:
         raise NotImplementedError  # pragma: no cover
 
     def arangodb_collections_to_rdf(
