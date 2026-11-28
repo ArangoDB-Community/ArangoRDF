@@ -412,6 +412,7 @@ class ArangoRDF(AbstractArangoRDF):
         rdf_graph: RDFGraph,
         *,
         ignored_attributes: Optional[Set[str]] = None,
+        namespace_collection_name: Optional[str] = None,
     ) -> RDFGraph:
         """Add RDF statements from an iterable of ArangoDB vertices and edges.
 
@@ -422,8 +423,12 @@ class ArangoRDF(AbstractArangoRDF):
 
         Use ``ignored_attributes`` to omit top-level document properties.
         Identity, endpoints, and RDF metadata are preserved.
+        Use ``namespace_collection_name`` to bind prefixes from an existing
+        ArangoDB collection to the RDF graph.
         """
-        self.__prepare_adb_export(name, rdf_graph)
+        self.__prepare_adb_export(
+            name, rdf_graph, namespace_collection_name=namespace_collection_name
+        )
         reserved_attributes = self.adb_key_blacklist | {
             self.__rdf_lang_attr,
             self.__rdf_datatype_attr,

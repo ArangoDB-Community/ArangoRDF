@@ -67,6 +67,7 @@ class AbstractArangoRDF(ABC):
         rdf_graph: RDFGraph,
         *,
         ignored_attributes: Optional[Set[str]] = None,
+        namespace_collection_name: Optional[str] = None,
     ) -> RDFGraph:
         raise NotImplementedError  # pragma: no cover
 
