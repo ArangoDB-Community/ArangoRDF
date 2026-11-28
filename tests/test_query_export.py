@@ -162,3 +162,28 @@ def test_export_rows_ignores_selected_attributes(keep_since: bool) -> None:
     assert set(graph) == expected
     assert alice["type"] == "Person"
     assert knows["type"] == "Friendship"
+
+
+def test_export_rows_preserves_rdf_metadata() -> None:
+    vocabulary = "https://example.org/customer/vocab#"
+    name_uri = URIRef(f"{vocabulary}displayName")
+    alice_uri = URIRef("https://example.org/people/alice")
+    db.create_collection("Property").insert(
+        {"_key": "name", "_label": "name", "_uri": str(name_uri)}
+    )
+    db.create_collection("Namespace").insert({"prefix": "customer", "uri": vocabulary})
+    rows = [
+        {
+            "_id": "people/alice",
+            "_key": "alice",
+            "_uri": str(alice_uri),
+            "name": "Alice",
+        }
+    ]
+
+    graph = adbrdf.arangodb_documents_to_rdf(
+        "query_export", rows, Graph(), namespace_collection_name="Namespace"
+    )
+
+    assert set(graph) == {(alice_uri, name_uri, Literal("Alice"))}
+    assert dict(graph.namespaces())["customer"] == URIRef(vocabulary)
