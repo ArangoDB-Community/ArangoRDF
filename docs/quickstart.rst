@@ -91,3 +91,5 @@ This approach is useful when you want to combine the benefits of RPT and PGT:
          },
       },
    )
+
+To export a query cursor or a downloaded JSON file, see :ref:`aql-results-to-rdf`.

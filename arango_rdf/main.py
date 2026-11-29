@@ -419,20 +419,25 @@ class ArangoRDF(AbstractArangoRDF):
     ) -> RDFGraph:
         """Add RDF statements from an iterable of ArangoDB vertices and edges.
 
-        The export name determines the namespace for generated URIs. Each
-        document must have an ``_id`` of the form ``collection/key`` and a
-        matching ``_key``. Edges must have ``_from`` and ``_to`` vertex IDs.
-        The supplied graph is populated and returned.
+        :param name: Export name used in generated RDF URIs.
+        :param documents: Iterable of documents, such as an AQL cursor. Each row
+            needs an ``_id`` in ``collection/key`` form and a matching ``_key``.
+            Edge rows also need ``_from`` and ``_to`` vertex IDs.
+        :param rdf_graph: Target RDFLib graph. Use a Dataset to preserve named
+            graph URIs stored in the documents.
+        :param ignored_attributes: Top-level properties to omit. Document IDs,
+            endpoints, and RDF metadata are preserved.
+        :param namespace_collection_name: Existing ArangoDB collection containing
+            namespace prefixes to bind to the graph.
+        :param on_missing_endpoint: ``"error"`` raises for a missing vertex.
+            ``"skip"`` omits incomplete edges and logs a warning with the count.
+            ``"fetch"`` looks up missing vertices by ID in the configured database.
+        :returns: The supplied graph, populated with the RDF statements.
+        :raises ValueError: If a row or endpoint ID is malformed, a required
+            vertex is unavailable, or a specified namespace collection is missing.
 
-        Use ``ignored_attributes`` to omit top-level document properties.
-        Identity, endpoints, and RDF metadata are preserved.
-        Use ``namespace_collection_name`` to bind prefixes from an existing
-        ArangoDB collection to the RDF graph.
-
-        For vertex IDs missing from the input, ``on_missing_endpoint`` defaults
-        to ``"error"``. Use ``"skip"`` to omit incomplete edges with a warning,
-        or ``"fetch"`` to look up the vertices in the database. Fetching raises
-        an error if a required vertex is unavailable.
+        The converter uses the configured database for RDF metadata. It reads
+        the input once and buffers edges until it has processed the vertices.
         """
         if on_missing_endpoint not in ("error", "skip", "fetch"):
             raise ValueError(f"Invalid on_missing_endpoint: {on_missing_endpoint!r}")
@@ -551,8 +556,22 @@ class ArangoRDF(AbstractArangoRDF):
     ) -> RDFGraph:
         """Load a UTF-8 JSON array of documents and add their RDF statements.
 
-        The array is loaded into memory. Document requirements and export options
-        are the same as for ``arangodb_documents_to_rdf()``.
+        Documents follow the same rules as in
+        :meth:`~arango_rdf.main.ArangoRDF.arangodb_documents_to_rdf`.
+        The entire array is loaded into memory. The configured database supplies
+        RDF metadata and any missing vertices requested with ``"fetch"``.
+
+        :param name: Export name used in generated RDF URIs.
+        :param path: Path to a UTF-8 JSON file containing one array of documents.
+        :param rdf_graph: Target RDFLib graph or Dataset.
+        :param ignored_attributes: Top-level properties to omit.
+        :param namespace_collection_name: Existing collection containing
+            namespace prefixes to bind to the graph.
+        :param on_missing_endpoint: How to handle missing vertices.
+            Accepts ``"error"`` (default), ``"skip"``, or ``"fetch"``.
+        :returns: The supplied graph, populated with the RDF statements.
+        :raises ValueError: If the file contains invalid JSON, has a top-level
+            value other than an array, or the documents fail export validation.
         """
         with Path(path).open(encoding="utf-8") as file:
             try:

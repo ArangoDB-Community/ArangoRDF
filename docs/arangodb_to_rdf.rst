@@ -10,6 +10,8 @@ ArangoRDF provides three methods to export ArangoDB Graphs to RDF format:
 All three methods return an ``rdflib.Graph`` object containing the RDF representation
 of your ArangoDB data.
 
+To export a selection from a query, see :ref:`aql-results-to-rdf`.
+
 
 Quick Start
 ===========
@@ -106,6 +108,106 @@ collections:
    )
 
 
+.. _aql-results-to-rdf:
+
+Export AQL results
+==================
+
+Use the ``db`` and ``adbrdf`` objects from Quick Start. This example selects
+the edge ``knows/ab`` and its two endpoints, ``people/alice`` and
+``people/bob``. Replace the IDs with documents from your database.
+
+Return one vertex or edge document per row. Each row needs ``_id`` in
+``collection/key`` form and a matching ``_key``. Edges also need ``_from``
+and ``_to``. By default, the result must contain both endpoint documents
+for each edge. The order of the rows can vary.
+
+Export a live cursor
+~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+   from rdflib import Graph
+
+   query = "FOR id IN @ids RETURN DOCUMENT(id)"
+   bind_vars = {"ids": ["knows/ab", "people/alice", "people/bob"]}
+   cursor = db.aql.execute(query, bind_vars=bind_vars)
+
+   graph = adbrdf.arangodb_documents_to_rdf(
+       "friends_export", cursor, Graph(), ignored_attributes={"type"}
+   )
+   graph.serialize("friends.ttl", format="turtle", encoding="utf-8")
+
+``friends_export`` supplies the name used in generated RDF URIs. The
+converter consumes the cursor once and adds statements to the supplied graph.
+``ignored_attributes`` omits top-level properties while preserving document
+IDs, edge endpoints, and RDF metadata.
+
+Export downloaded JSON
+~~~~~~~~~~~~~~~~~~~~~~
+
+Save the results as a UTF-8 JSON array of the same documents. If you want to
+create the file from Python, run the query again to get a fresh cursor.
+
+.. code-block:: python
+
+   import json
+
+   with open("results.json", "w", encoding="utf-8") as file:
+       json.dump(list(db.aql.execute(query, bind_vars=bind_vars)), file)
+
+Pass the downloaded or generated file to the JSON exporter.
+
+.. code-block:: python
+
+   graph = adbrdf.arangodb_json_to_rdf(
+       "friends_export", "results.json", Graph(), ignored_attributes={"type"}
+   )
+   graph.serialize("friends.nt", format="nt", encoding="utf-8")
+
+Both methods use the configured database to read RDF metadata. If present,
+the ``Property`` collection maps property names back to their original
+predicate URIs. Pass ``namespace_collection_name="Namespace"`` to load
+prefixes from a collection named ``Namespace``.
+
+The converter keeps pending edges and the default RDFLib graph in memory.
+The JSON path also loads the entire input array into memory.
+
+Handle missing edge endpoints
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Both methods accept ``on_missing_endpoint``.
+
+- ``"error"`` (default) raises a ``ValueError`` identifying the row, edge,
+  and missing vertex ID.
+- ``"skip"`` exports the selected vertices and complete edges, then logs a
+  warning with the number of edges skipped.
+- ``"fetch"`` reads each missing vertex by its document ID from the configured
+  database. It adds the vertex and its properties using the same export
+  options, and raises an error if the vertex is unavailable.
+
+A missing or malformed ``_from`` or ``_to`` field raises an error in every
+mode. If conversion fails after adding statements, retry with a fresh target
+graph and, for the cursor path, a fresh cursor.
+
+Preserve named graphs with N-Quads
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Pass an RDFLib ``Dataset`` to either exporter and serialize with
+``format="nquads"``. When a row carries a named graph URI in
+``_sub_graph_uri`` (the default metadata field name), the output preserves
+that URI as the fourth term of the quad.
+
+.. code-block:: python
+
+   from rdflib import Dataset
+
+   dataset = adbrdf.arangodb_json_to_rdf(
+       "friends_export", "results.json", Dataset(), ignored_attributes={"type"}
+   )
+   dataset.serialize("friends.nq", format="nquads", encoding="utf-8")
+
+
 Conversion Options
 ==================
 
@@ -155,13 +257,15 @@ Dict Conversion Mode
 
 Controls how nested ArangoDB objects are converted to RDF:
 
-+---------------+------------------------------------------------------------------+
-| Mode          | Description                                                      |
-+===============+==================================================================+
-| ``static``    | Creates BNode with properties for each key (default)             |
-+---------------+------------------------------------------------------------------+
-| ``serialize`` | Serializes object as JSON string literal (best for round-tripping)|
-+---------------+------------------------------------------------------------------+
+.. list-table::
+   :header-rows: 1
+
+   * - Mode
+     - Description
+   * - ``static``
+     - Creates BNode with properties for each key (default)
+   * - ``serialize``
+     - Serializes object as JSON string literal (best for round-tripping)
 
 .. code-block:: python
 
