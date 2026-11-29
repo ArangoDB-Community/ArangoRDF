@@ -96,6 +96,50 @@ def test_export_edge_rejects_missing_endpoint(people_and_knows: None) -> None:
         adbrdf.arangodb_documents_to_rdf("query_export", cursor, Graph())
 
 
+@pytest.mark.parametrize("policy", ["error", "fetch"])
+def test_export_reports_edge_to_edge_endpoint(
+    policy: LiteralType["error", "fetch"],
+) -> None:
+    rows = [
+        {
+            "_id": "reviews/ab",
+            "_key": "ab",
+            "_from": "people/alice",
+            "_to": "knows/ab",
+        },
+        {
+            "_id": "knows/ab",
+            "_key": "ab",
+            "_from": "people/alice",
+            "_to": "people/bob",
+        },
+        {"_id": "people/alice", "_key": "alice"},
+        {"_id": "people/bob", "_key": "bob"},
+    ]
+
+    with pytest.raises(
+        ValueError, match=r"Row 1:.*reviews/ab.*_to.*knows/ab.*edge-to-edge"
+    ):
+        adbrdf.arangodb_documents_to_rdf(
+            "query_export", rows, Graph(), on_missing_endpoint=policy
+        )
+
+
+def test_export_skip_warns_for_one_edge(
+    people_and_knows: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    cursor = db.aql.execute(
+        'FOR id IN ["knows/ab", "people/alice"] RETURN DOCUMENT(id)'
+    )
+    caplog.set_level(logging.WARNING, logger="arango_rdf")
+
+    adbrdf.arangodb_documents_to_rdf(
+        "query_export", cursor, Graph(), on_missing_endpoint="skip"
+    )
+
+    assert any(re.search(r"\b1 edge\b", message) for message in caplog.messages)
+
+
 @pytest.mark.parametrize("source", ["cursor", "json"])
 @pytest.mark.parametrize("policy", ["skip", "fetch"])
 def test_export_missing_endpoint_policy(
@@ -294,7 +338,8 @@ def test_export_rows_preserves_rdf_metadata() -> None:
     assert dict(graph.namespaces())["customer"] == URIRef(vocabulary)
 
 
-def test_export_json_matches_document_rows(tmp_path: Path) -> None:
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_export_json_matches_document_rows(tmp_path: Path, encoding: str) -> None:
     vocabulary = "https://example.org/customer/vocab#"
     db.create_collection("Namespace").insert({"prefix": "customer", "uri": vocabulary})
     rows = [
@@ -309,7 +354,7 @@ def test_export_json_matches_document_rows(tmp_path: Path) -> None:
         {"_id": "people/bob", "_key": "bob"},
     ]
     path = tmp_path / "results.json"
-    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding=encoding)
     expected = adbrdf.arangodb_documents_to_rdf(
         "query_export", rows, Graph(), ignored_attributes={"type"}
     )

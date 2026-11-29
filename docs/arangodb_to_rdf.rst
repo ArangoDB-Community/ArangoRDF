@@ -153,8 +153,9 @@ IDs, edge endpoints, and RDF metadata.
 Export downloaded JSON
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Save the results as a UTF-8 JSON array of the same documents. If you want to
-create the file from Python, run the query again to get a fresh cursor.
+Save the results as a UTF-8 JSON array of the same documents. The file can
+start with a UTF-8 byte order mark (BOM). If you want to create the file
+from Python, run the query again to get a fresh cursor.
 
 .. code-block:: python
 

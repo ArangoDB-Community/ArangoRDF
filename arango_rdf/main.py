@@ -500,6 +500,7 @@ class ArangoRDF(AbstractArangoRDF):
 
             self.__process_adb_vertex(document, collection, uri)
 
+        edge_ids = {edge["_id"] for _, edge, _ in pending_edges}
         skipped_edges = 0
         for row_number, edge, collection in pending_edges:
             for field in ("_from", "_to"):
@@ -510,10 +511,13 @@ class ArangoRDF(AbstractArangoRDF):
                     skipped_edges += 1
                     break
 
-                reference = (
-                    f"Row {row_number}: edge {edge['_id']!r} references {field} "
-                    f"vertex {endpoint!r}"
-                )
+                location = f"Row {row_number}: edge {edge['_id']!r} references {field}"
+                if endpoint in edge_ids:
+                    raise ValueError(
+                        f"{location} edge {endpoint!r}, an unsupported edge-to-edge link"
+                    )
+
+                reference = f"{location} vertex {endpoint!r}"
                 if on_missing_endpoint == "error":
                     raise ValueError(f"{reference}, which is missing from the input")
 
@@ -531,6 +535,7 @@ class ArangoRDF(AbstractArangoRDF):
                     raise ValueError(f"{reference}, which is an edge document")
 
                 vertex_collection = vertex["_id"].split("/", 1)[0]
+                # The lookup handle may use a numeric collection ID.
                 self.__term_map[endpoint] = self.__process_adb_vertex(
                     filter_attributes(vertex),
                     vertex_collection,
@@ -540,7 +545,10 @@ class ArangoRDF(AbstractArangoRDF):
                 self.__process_adb_edge(edge, collection, collection_uris[collection])
 
         if skipped_edges:
-            logger.warning("Skipped %d edges with missing vertices", skipped_edges)
+            edge_label = "edge" if skipped_edges == 1 else "edges"
+            logger.warning(
+                "Skipped %d %s with missing vertices", skipped_edges, edge_label
+            )
 
         return rdf_graph
 
@@ -563,6 +571,7 @@ class ArangoRDF(AbstractArangoRDF):
 
         :param name: Export name used in generated RDF URIs.
         :param path: Path to a UTF-8 JSON file containing one array of documents.
+            An optional UTF-8 byte order mark (BOM) is accepted.
         :param rdf_graph: Target RDFLib graph or Dataset.
         :param ignored_attributes: Top-level properties to omit.
         :param namespace_collection_name: Existing collection containing
@@ -573,7 +582,7 @@ class ArangoRDF(AbstractArangoRDF):
         :raises ValueError: If the file contains invalid JSON, has a top-level
             value other than an array, or the documents fail export validation.
         """
-        with Path(path).open(encoding="utf-8") as file:
+        with Path(path).open(encoding="utf-8-sig") as file:
             try:
                 documents = json.load(file)
             except (json.JSONDecodeError, UnicodeDecodeError) as exc:
