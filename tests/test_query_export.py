@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -187,3 +189,57 @@ def test_export_rows_preserves_rdf_metadata() -> None:
 
     assert set(graph) == {(alice_uri, name_uri, Literal("Alice"))}
     assert dict(graph.namespaces())["customer"] == URIRef(vocabulary)
+
+
+def test_export_json_matches_document_rows(tmp_path: Path) -> None:
+    vocabulary = "https://example.org/customer/vocab#"
+    db.create_collection("Namespace").insert({"prefix": "customer", "uri": vocabulary})
+    rows = [
+        {
+            "_id": "knows/ab",
+            "_key": "ab",
+            "_from": "people/alice",
+            "_to": "people/bob",
+            "type": "Friendship",
+        },
+        {"_id": "people/alice", "_key": "alice", "name": "Alícia"},
+        {"_id": "people/bob", "_key": "bob"},
+    ]
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    expected = adbrdf.arangodb_documents_to_rdf(
+        "query_export", rows, Graph(), ignored_attributes={"type"}
+    )
+    graph = Graph()
+
+    result = adbrdf.arangodb_json_to_rdf(
+        "query_export",
+        path,
+        graph,
+        ignored_attributes={"type"},
+        namespace_collection_name="Namespace",
+    )
+
+    assert result is graph
+    assert set(graph) == set(expected)
+    assert dict(graph.namespaces())["customer"] == URIRef(vocabulary)
+
+
+@pytest.mark.parametrize(
+    "contents, error",
+    [
+        ("[", "Invalid JSON"),
+        ('{"_id":"people/alice","_key":"alice"}', "JSON array"),
+    ],
+    ids=["malformed-json", "top-level-object"],
+)
+def test_export_json_rejects_invalid_file(
+    tmp_path: Path, contents: str, error: str
+) -> None:
+    path = tmp_path / "results.json"
+    path.write_text(contents, encoding="utf-8")
+
+    with pytest.raises(ValueError, match=error) as exc_info:
+        adbrdf.arangodb_json_to_rdf("query_export", path, Graph())
+
+    assert path.name in str(exc_info.value)
