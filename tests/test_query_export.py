@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from rdflib import RDF, Graph, Literal, Namespace, URIRef
+from rdflib import RDF, Dataset, Graph, Literal, Namespace, URIRef
 
 from .conftest import adbrdf, db
 
@@ -243,3 +243,48 @@ def test_export_json_rejects_invalid_file(
         adbrdf.arangodb_json_to_rdf("query_export", path, Graph())
 
     assert path.name in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "extension, rdf_format", [("ttl", "turtle"), ("nt", "nt"), ("nq", "nquads")]
+)
+def test_aql_export_example_round_trip(
+    tmp_path: Path, people_and_knows: None, extension: str, rdf_format: str
+) -> None:
+    context = URIRef("https://example.org/graphs/friends")
+    db.collection("knows").update({"_key": "ab", "_sub_graph_uri": str(context)})
+    query = "FOR id IN @ids RETURN DOCUMENT(id)"
+    bind_vars = {"ids": ["knows/ab", "people/alice", "people/bob"]}
+    cursor = db.aql.execute(query, bind_vars=bind_vars, batch_size=1)
+    rows = list(db.aql.execute(query, bind_vars=bind_vars))
+    json_path = tmp_path / "results.json"
+    json_path.write_text(json.dumps(rows), encoding="utf-8")
+
+    graph_type = Dataset if rdf_format == "nquads" else Graph
+    from_cursor = adbrdf.arangodb_documents_to_rdf("query_export", cursor, graph_type())
+    from_file = adbrdf.arangodb_json_to_rdf("query_export", json_path, graph_type())
+
+    namespace = Namespace(dict(from_cursor.namespaces())["query_export"])
+    alice = namespace["people#alice"]
+    bob = namespace["people#bob"]
+    relationship = (alice, namespace.knows, bob)
+    expected = {
+        (alice, namespace.name, Literal("Alice")),
+        (bob, namespace.name, Literal("Bob")),
+        relationship,
+    }
+
+    for source, graph in (("cursor", from_cursor), ("json", from_file)):
+        path = tmp_path / f"{source}.{extension}"
+        graph.serialize(destination=str(path), format=rdf_format, encoding="utf-8")
+        parsed = graph_type()
+        parsed.parse(source=str(path), format=rdf_format)
+
+        if isinstance(parsed, Dataset):
+            quads = parsed.quads((None, None, None, None))
+            assert {
+                (subject, predicate, obj) for subject, predicate, obj, _ in quads
+            } == expected
+            assert set(parsed.graph(context)) == {relationship}
+        else:
+            assert set(parsed) == expected
