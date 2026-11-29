@@ -1,6 +1,9 @@
 import json
+import logging
+import re
 from pathlib import Path
 from typing import Any
+from typing import Literal as LiteralType
 
 import pytest
 from rdflib import RDF, Dataset, Graph, Literal, Namespace, URIRef
@@ -91,6 +94,106 @@ def test_export_edge_rejects_missing_endpoint(people_and_knows: None) -> None:
 
     with pytest.raises(ValueError, match=r"Row 1:.*_to.*people/bob"):
         adbrdf.arangodb_documents_to_rdf("query_export", cursor, Graph())
+
+
+@pytest.mark.parametrize("source", ["cursor", "json"])
+@pytest.mark.parametrize("policy", ["skip", "fetch"])
+def test_export_missing_endpoint_policy(
+    people_and_knows: None,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    source: str,
+    policy: LiteralType["skip", "fetch"],
+) -> None:
+    bob = URIRef("https://example.org/people/bob-42")
+    people = db.collection("people")
+    people.update({"_key": "bob", "_uri": str(bob), "internal": "staffing note"})
+    people.insert({"_key": "other-bob", "name": "Bob"})
+    knows = db.collection("knows")
+    knows.insert({"_key": "bc", "_from": "people/bob", "_to": "people/carol"})
+    knows.insert({"_key": "ac", "_from": "people/alice", "_to": "people/carol"})
+    knows.insert({"_key": "bb", "_from": "people/bob", "_to": "people/other-bob"})
+    cursor = db.aql.execute(
+        "FOR id IN @ids RETURN DOCUMENT(id)",
+        bind_vars={
+            "ids": ["knows/ab", "knows/bc", "knows/ac", "people/alice", "people/carol"]
+        },
+        batch_size=1,
+    )
+    graph = Graph()
+    caplog.set_level(logging.WARNING, logger="arango_rdf")
+    if source == "cursor":
+        result = adbrdf.arangodb_documents_to_rdf(
+            "query_export",
+            cursor,
+            graph,
+            on_missing_endpoint=policy,
+            ignored_attributes={"internal"},
+        )
+    else:
+        path = tmp_path / "results.json"
+        path.write_text(json.dumps(list(cursor)), encoding="utf-8")
+        result = adbrdf.arangodb_json_to_rdf(
+            "query_export",
+            path,
+            graph,
+            on_missing_endpoint=policy,
+            ignored_attributes={"internal"},
+        )
+
+    assert result is graph
+    namespace = Namespace(dict(graph.namespaces())["query_export"])
+    alice = namespace["people#alice"]
+    carol = namespace["people#carol"]
+    expected = {
+        (alice, namespace.name, Literal("Alice")),
+        (carol, namespace.name, Literal("Carol")),
+        (alice, namespace.knows, carol),
+    }
+    if policy == "fetch":
+        expected.update(
+            {
+                (bob, namespace.name, Literal("Bob")),
+                (alice, namespace.knows, bob),
+                (bob, namespace.knows, carol),
+            }
+        )
+    else:
+        warnings = [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "arango_rdf" and record.levelno == logging.WARNING
+        ]
+        assert len(warnings) == 1
+        assert re.search(r"\b2\b", warnings[0])
+        assert "skip" in warnings[0].lower()
+        assert "edge" in warnings[0].lower()
+
+    assert set(graph) == expected
+
+
+def test_export_fetch_rejects_deleted_endpoint(people_and_knows: None) -> None:
+    db.collection("people").delete("bob")
+    cursor = db.aql.execute(
+        'FOR id IN ["knows/ab", "people/alice"] RETURN DOCUMENT(id)'
+    )
+
+    with pytest.raises(ValueError, match=r"Row 1:.*knows/ab.*people/bob"):
+        adbrdf.arangodb_documents_to_rdf(
+            "query_export", cursor, Graph(), on_missing_endpoint="fetch"
+        )
+
+
+@pytest.mark.parametrize("policy", ["skip", "fetch"])
+def test_export_missing_endpoint_policy_rejects_malformed_edge(
+    policy: LiteralType["skip", "fetch"],
+) -> None:
+    edge = {"_id": "knows/ab", "_key": "ab", "_from": "people/alice", "_to": "Bob"}
+
+    with pytest.raises(ValueError, match=r"Row 1:.*_to.*collection/key"):
+        adbrdf.arangodb_documents_to_rdf(
+            "query_export", [edge], Graph(), on_missing_endpoint=policy
+        )
 
 
 @pytest.mark.parametrize("endpoint", [{}, {"_to": None}, {"_to": "bob"}])
