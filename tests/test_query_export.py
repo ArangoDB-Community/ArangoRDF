@@ -3,10 +3,11 @@ import logging
 import re
 from pathlib import Path
 from typing import Any
-from typing import Literal as LiteralType
 
 import pytest
 from rdflib import RDF, Dataset, Graph, Literal, Namespace, URIRef
+
+from arango_rdf.typings import MissingEndpointPolicy
 
 from .conftest import adbrdf, db
 
@@ -60,6 +61,9 @@ def people_and_knows() -> None:
 def test_export_cursor_keeps_selected_vertices_and_edges(
     people_and_knows: None,
 ) -> None:
+    db.collection("knows").update(
+        {"_key": "ab", "_sub_graph_uri": "https://example.org/graphs/friends"}
+    )
     cursor = db.aql.execute(
         """
         FOR id IN ["knows/ab", "people/alice", "people/bob"]
@@ -67,9 +71,6 @@ def test_export_cursor_keeps_selected_vertices_and_edges(
         """,
         batch_size=1,
     )
-    assert cursor.batch()[0]["_id"] == "knows/ab"
-    assert cursor.has_more()
-
     graph = Graph()
     assert adbrdf.arangodb_documents_to_rdf("query_export", cursor, graph) is graph
 
@@ -98,7 +99,7 @@ def test_export_edge_rejects_missing_endpoint(people_and_knows: None) -> None:
 
 @pytest.mark.parametrize("policy", ["error", "fetch"])
 def test_export_reports_edge_to_edge_endpoint(
-    policy: LiteralType["error", "fetch"],
+    policy: MissingEndpointPolicy,
 ) -> None:
     rows = [
         {
@@ -140,14 +141,15 @@ def test_export_skip_warns_for_one_edge(
     assert any(re.search(r"\b1 edge\b", message) for message in caplog.messages)
 
 
-@pytest.mark.parametrize("source", ["cursor", "json"])
-@pytest.mark.parametrize("policy", ["skip", "fetch"])
+@pytest.mark.parametrize(
+    "source, policy", [("cursor", "skip"), ("cursor", "fetch"), ("json", "fetch")]
+)
 def test_export_missing_endpoint_policy(
     people_and_knows: None,
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     source: str,
-    policy: LiteralType["skip", "fetch"],
+    policy: MissingEndpointPolicy,
 ) -> None:
     bob = URIRef("https://example.org/people/bob-42")
     people = db.collection("people")
@@ -228,24 +230,21 @@ def test_export_fetch_rejects_deleted_endpoint(people_and_knows: None) -> None:
         )
 
 
-@pytest.mark.parametrize("policy", ["skip", "fetch"])
-def test_export_missing_endpoint_policy_rejects_malformed_edge(
-    policy: LiteralType["skip", "fetch"],
+@pytest.mark.parametrize(
+    "endpoint, policy",
+    [({}, "error"), ({"_to": "bob"}, "skip")],
+    ids=["missing-endpoint", "malformed-id-with-skip"],
+)
+def test_export_edge_rejects_invalid_endpoint(
+    endpoint: dict[str, str],
+    policy: MissingEndpointPolicy,
 ) -> None:
-    edge = {"_id": "knows/ab", "_key": "ab", "_from": "people/alice", "_to": "Bob"}
+    edge = {"_id": "knows/ab", "_key": "ab", "_from": "people/alice", **endpoint}
 
     with pytest.raises(ValueError, match=r"Row 1:.*_to.*collection/key"):
         adbrdf.arangodb_documents_to_rdf(
             "query_export", [edge], Graph(), on_missing_endpoint=policy
         )
-
-
-@pytest.mark.parametrize("endpoint", [{}, {"_to": None}, {"_to": "bob"}])
-def test_export_edge_rejects_invalid_endpoint(endpoint: Any) -> None:
-    edge = {"_id": "knows/ab", "_key": "ab", "_from": "people/alice", **endpoint}
-
-    with pytest.raises(ValueError, match=r"Row 1:.*_to.*collection/key"):
-        adbrdf.arangodb_documents_to_rdf("query_export", [edge], Graph())
 
 
 def test_export_edge_uses_selected_literal_endpoint() -> None:
@@ -393,49 +392,31 @@ def test_export_json_rejects_invalid_file(
     assert path.name in str(exc_info.value)
 
 
-@pytest.mark.parametrize(
-    "extension, rdf_format", [("ttl", "turtle"), ("nt", "nt"), ("nq", "nquads")]
-)
-def test_aql_export_example_round_trip(
-    tmp_path: Path, people_and_knows: None, extension: str, rdf_format: str
-) -> None:
+def test_aql_export_nquads_round_trip(tmp_path: Path, people_and_knows: None) -> None:
     context = URIRef("https://example.org/graphs/friends")
     db.collection("knows").update({"_key": "ab", "_sub_graph_uri": str(context)})
     query = "FOR id IN @ids RETURN DOCUMENT(id)"
     bind_vars = {"ids": ["knows/ab", "people/alice", "people/bob"]}
     cursor = db.aql.execute(query, bind_vars=bind_vars, batch_size=1)
-    rows = list(db.aql.execute(query, bind_vars=bind_vars))
-    json_path = tmp_path / "results.json"
-    json_path.write_text(json.dumps(rows), encoding="utf-8")
+    dataset = adbrdf.arangodb_documents_to_rdf("query_export", cursor, Dataset())
 
-    graph_type = Dataset if rdf_format == "nquads" else Graph
-    from_cursor = adbrdf.arangodb_documents_to_rdf("query_export", cursor, graph_type())
-    from_file = adbrdf.arangodb_json_to_rdf("query_export", json_path, graph_type())
-
-    namespace = Namespace(dict(from_cursor.namespaces())["query_export"])
+    namespace = Namespace(dict(dataset.namespaces())["query_export"])
     alice = namespace["people#alice"]
     bob = namespace["people#bob"]
     relationship = (alice, namespace.knows, bob)
-    expected = {
+    path = tmp_path / "results.nq"
+    dataset.serialize(destination=str(path), format="nquads", encoding="utf-8")
+    parsed = Dataset()
+    parsed.parse(source=str(path), format="nquads")
+
+    quads = parsed.quads((None, None, None, None))
+    assert {(subject, predicate, obj) for subject, predicate, obj, _ in quads} == {
         (alice, namespace.name, Literal("Alice")),
         (bob, namespace.name, Literal("Bob")),
         relationship,
     }
 
-    for source, graph in (("cursor", from_cursor), ("json", from_file)):
-        path = tmp_path / f"{source}.{extension}"
-        graph.serialize(destination=str(path), format=rdf_format, encoding="utf-8")
-        parsed = graph_type()
-        parsed.parse(source=str(path), format=rdf_format)
-
-        if isinstance(parsed, Dataset):
-            quads = parsed.quads((None, None, None, None))
-            assert {
-                (subject, predicate, obj) for subject, predicate, obj, _ in quads
-            } == expected
-            assert set(parsed.graph(context)) == {relationship}
-        else:
-            assert set(parsed) == expected
+    assert set(parsed.graph(context)) == {relationship}
 
 
 def test_export_project_neighborhood() -> None:

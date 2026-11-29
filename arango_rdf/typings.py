@@ -11,11 +11,11 @@ __all__ = [
     "MissingEndpointPolicy",
 ]
 
-from typing import Any, DefaultDict, Dict, List
-from typing import Literal as LiteralType
-from typing import Set, Tuple, Union
+from typing import Any, DefaultDict, Dict, List, Literal, Set, Tuple, Union
 
-from rdflib import BNode, Literal, URIRef
+from rdflib import BNode
+from rdflib import Literal as RDFLiteral
+from rdflib import URIRef
 
 Json = Dict[str, Any]
 Jsons = List[Json]
@@ -24,7 +24,7 @@ ADBMetagraph = Dict[str, Dict[str, Set[str]]]
 # ADBDocsRPT = DefaultDict[str, List[Json]]
 ADBDocs = DefaultDict[str, DefaultDict[str, Json]]
 
-RDFTerm = Union[URIRef, BNode, Literal]
+RDFTerm = Union[URIRef, BNode, RDFLiteral]
 RDFTermMeta = Tuple[RDFTerm, str, str, str]  # RDFTermMeta
 
 RDFListHeads = DefaultDict[RDFTerm, Dict[RDFTerm, Json]]
@@ -32,4 +32,4 @@ RDFListData = DefaultDict[str, DefaultDict[RDFTerm, Json]]
 
 PredicateScope = DefaultDict[URIRef, DefaultDict[str, Set[Tuple[str, str]]]]
 TypeMap = DefaultDict[RDFTerm, Set[str]]
-MissingEndpointPolicy = LiteralType["error", "skip", "fetch"]
+MissingEndpointPolicy = Literal["error", "skip", "fetch"]

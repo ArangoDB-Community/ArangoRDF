@@ -514,7 +514,8 @@ class ArangoRDF(AbstractArangoRDF):
                 location = f"Row {row_number}: edge {edge['_id']!r} references {field}"
                 if endpoint in edge_ids:
                     raise ValueError(
-                        f"{location} edge {endpoint!r}, an unsupported edge-to-edge link"
+                        f"{location} edge {endpoint!r}, "
+                        "an unsupported edge-to-edge link"
                     )
 
                 reference = f"{location} vertex {endpoint!r}"
@@ -528,9 +529,7 @@ class ArangoRDF(AbstractArangoRDF):
                         raise
                     vertex = None
                 if vertex is None:
-                    raise ValueError(
-                        f"{reference}, which was not found in the database"
-                    )
+                    raise ValueError(f"{reference}, which is missing from the database")
                 if "_from" in vertex or "_to" in vertex:
                     raise ValueError(f"{reference}, which is an edge document")
 
