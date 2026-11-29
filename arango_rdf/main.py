@@ -24,6 +24,7 @@ import farmhash
 from arango.collection import StandardCollection
 from arango.cursor import Cursor
 from arango.database import AsyncDatabase, StandardDatabase
+from arango.exceptions import DocumentGetError
 from arango.graph import Graph as ADBGraph
 from isodate import Duration
 from rdflib import RDF, RDFS, XSD, BNode
@@ -42,6 +43,7 @@ from .typings import (
     ADBDocs,
     ADBMetagraph,
     Json,
+    MissingEndpointPolicy,
     PredicateScope,
     RDFListData,
     RDFListHeads,
@@ -413,19 +415,28 @@ class ArangoRDF(AbstractArangoRDF):
         *,
         ignored_attributes: Optional[Set[str]] = None,
         namespace_collection_name: Optional[str] = None,
+        on_missing_endpoint: MissingEndpointPolicy = "error",
     ) -> RDFGraph:
         """Add RDF statements from an iterable of ArangoDB vertices and edges.
 
         The export name determines the namespace for generated URIs. Each
         document must have an ``_id`` of the form ``collection/key`` and a
-        matching ``_key``. Edges must have ``_from`` and ``_to`` referencing
-        vertices in the same iterable. The supplied graph is populated and returned.
+        matching ``_key``. Edges must have ``_from`` and ``_to`` vertex IDs.
+        The supplied graph is populated and returned.
 
         Use ``ignored_attributes`` to omit top-level document properties.
         Identity, endpoints, and RDF metadata are preserved.
         Use ``namespace_collection_name`` to bind prefixes from an existing
         ArangoDB collection to the RDF graph.
+
+        For vertex IDs missing from the input, ``on_missing_endpoint`` defaults
+        to ``"error"``. Use ``"skip"`` to omit incomplete edges with a warning,
+        or ``"fetch"`` to look up the vertices in the database. Fetching raises
+        an error if a required vertex is unavailable.
         """
+        if on_missing_endpoint not in ("error", "skip", "fetch"):
+            raise ValueError(f"Invalid on_missing_endpoint: {on_missing_endpoint!r}")
+
         self.__prepare_adb_export(
             name, rdf_graph, namespace_collection_name=namespace_collection_name
         )
@@ -436,6 +447,22 @@ class ArangoRDF(AbstractArangoRDF):
         attributes_to_remove = (ignored_attributes or set()) - reserved_attributes
         collection_uris: Dict[str, URIRef] = {}
         pending_edges: List[Tuple[int, Json, str]] = []
+
+        def filter_attributes(document: Json) -> Json:
+            if document.keys() & attributes_to_remove:
+                return {
+                    key: value
+                    for key, value in document.items()
+                    if key not in attributes_to_remove
+                }
+            return document
+
+        def collection_uri(collection: str) -> URIRef:
+            if collection not in collection_uris:
+                collection_uris[collection] = self.__bind_adb_export_collection(
+                    collection
+                )
+            return collection_uris[collection]
 
         for row_number, document in enumerate(documents, start=1):
             row_error = (
@@ -450,17 +477,8 @@ class ArangoRDF(AbstractArangoRDF):
             if not collection or not key or "/" in key or key != document.get("_key"):
                 raise ValueError(row_error)
 
-            if document.keys() & attributes_to_remove:
-                document = {
-                    key: value
-                    for key, value in document.items()
-                    if key not in attributes_to_remove
-                }
-
-            if collection not in collection_uris:
-                collection_uris[collection] = self.__bind_adb_export_collection(
-                    collection
-                )
+            document = filter_attributes(document)
+            uri = collection_uri(collection)
 
             if "_from" in document or "_to" in document:
                 for field in ("_from", "_to"):
@@ -475,18 +493,49 @@ class ArangoRDF(AbstractArangoRDF):
                 pending_edges.append((row_number, document, collection))
                 continue
 
-            self.__process_adb_vertex(document, collection, collection_uris[collection])
+            self.__process_adb_vertex(document, collection, uri)
 
+        skipped_edges = 0
         for row_number, edge, collection in pending_edges:
             for field in ("_from", "_to"):
                 endpoint = edge[field]
-                if endpoint not in self.__term_map:
-                    raise ValueError(
-                        f"Row {row_number}: edge {edge['_id']!r} references {field} "
-                        f"vertex {endpoint!r}, which is missing from the input"
-                    )
+                if endpoint in self.__term_map:
+                    continue
+                if on_missing_endpoint == "skip":
+                    skipped_edges += 1
+                    break
 
-            self.__process_adb_edge(edge, collection, collection_uris[collection])
+                reference = (
+                    f"Row {row_number}: edge {edge['_id']!r} references {field} "
+                    f"vertex {endpoint!r}"
+                )
+                if on_missing_endpoint == "error":
+                    raise ValueError(f"{reference}, which is missing from the input")
+
+                try:
+                    vertex = self.db.document({"_id": endpoint})
+                except DocumentGetError as exc:
+                    if exc.error_code != 1203:  # Collection not found
+                        raise
+                    vertex = None
+                if vertex is None:
+                    raise ValueError(
+                        f"{reference}, which was not found in the database"
+                    )
+                if "_from" in vertex or "_to" in vertex:
+                    raise ValueError(f"{reference}, which is an edge document")
+
+                vertex_collection = vertex["_id"].split("/", 1)[0]
+                self.__term_map[endpoint] = self.__process_adb_vertex(
+                    filter_attributes(vertex),
+                    vertex_collection,
+                    collection_uri(vertex_collection),
+                )
+            else:
+                self.__process_adb_edge(edge, collection, collection_uris[collection])
+
+        if skipped_edges:
+            logger.warning("Skipped %d edges with missing vertices", skipped_edges)
 
         return rdf_graph
 
@@ -498,6 +547,7 @@ class ArangoRDF(AbstractArangoRDF):
         *,
         ignored_attributes: Optional[Set[str]] = None,
         namespace_collection_name: Optional[str] = None,
+        on_missing_endpoint: MissingEndpointPolicy = "error",
     ) -> RDFGraph:
         """Load a UTF-8 JSON array of documents and add their RDF statements.
 
@@ -519,6 +569,7 @@ class ArangoRDF(AbstractArangoRDF):
             rdf_graph,
             ignored_attributes=ignored_attributes,
             namespace_collection_name=namespace_collection_name,
+            on_missing_endpoint=on_missing_endpoint,
         )
 
     def arangodb_collections_to_rdf(

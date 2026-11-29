@@ -10,7 +10,7 @@ from rdflib import BNode
 from rdflib import Graph as RDFGraph
 from rdflib import URIRef
 
-from .typings import ADBMetagraph, Json
+from .typings import ADBMetagraph, Json, MissingEndpointPolicy
 from .utils import Tree
 
 
@@ -69,6 +69,7 @@ class AbstractArangoRDF(ABC):
         *,
         ignored_attributes: Optional[Set[str]] = None,
         namespace_collection_name: Optional[str] = None,
+        on_missing_endpoint: MissingEndpointPolicy = "error",
     ) -> RDFGraph:
         raise NotImplementedError  # pragma: no cover
 
@@ -80,6 +81,7 @@ class AbstractArangoRDF(ABC):
         *,
         ignored_attributes: Optional[Set[str]] = None,
         namespace_collection_name: Optional[str] = None,
+        on_missing_endpoint: MissingEndpointPolicy = "error",
     ) -> RDFGraph:
         raise NotImplementedError  # pragma: no cover
 

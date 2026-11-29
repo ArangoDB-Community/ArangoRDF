@@ -8,9 +8,12 @@ __all__ = [
     "RDFTermMeta",
     "PredicateScope",
     "TypeMap",
+    "MissingEndpointPolicy",
 ]
 
-from typing import Any, DefaultDict, Dict, List, Set, Tuple, Union
+from typing import Any, DefaultDict, Dict, List
+from typing import Literal as LiteralType
+from typing import Set, Tuple, Union
 
 from rdflib import BNode, Literal, URIRef
 
@@ -29,3 +32,4 @@ RDFListData = DefaultDict[str, DefaultDict[RDFTerm, Json]]
 
 PredicateScope = DefaultDict[URIRef, DefaultDict[str, Set[Tuple[str, str]]]]
 TypeMap = DefaultDict[RDFTerm, Set[str]]
+MissingEndpointPolicy = LiteralType["error", "skip", "fetch"]
