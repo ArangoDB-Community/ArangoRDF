@@ -288,3 +288,97 @@ def test_aql_export_example_round_trip(
             assert set(parsed.graph(context)) == {relationship}
         else:
             assert set(parsed) == expected
+
+
+def test_export_project_neighborhood() -> None:
+    vertices = {
+        "people": [
+            ("alice", "Alice"),
+            ("bob", "Bob"),
+            ("carol", "Carol"),
+            ("dan", "Dan"),
+        ],
+        "teams": [("platform", "Platform"), ("research", "Research")],
+        "projects": [("release", "Release"), ("auth", "Auth"), ("search", "Search")],
+    }
+    for collection, entries in vertices.items():
+        db.create_collection(collection).insert_many(
+            [{"_key": key, "name": name} for key, name in entries],
+            raise_on_document_error=True,
+        )
+
+    edges = {
+        "works_on": [
+            ("alice_release", "people/alice", "projects/release"),
+            ("bob_release", "people/bob", "projects/release"),
+            ("bob_auth", "people/bob", "projects/auth"),
+            ("carol_auth", "people/carol", "projects/auth"),
+            ("carol_search", "people/carol", "projects/search"),
+            ("dan_search", "people/dan", "projects/search"),
+        ],
+        "member_of": [
+            ("alice_platform", "people/alice", "teams/platform"),
+            ("bob_platform", "people/bob", "teams/platform"),
+            ("dan_research", "people/dan", "teams/research"),
+        ],
+        "depends_on": [("release_auth", "projects/release", "projects/auth")],
+    }
+    for collection, entries in edges.items():
+        db.create_collection(collection, edge=True).insert_many(
+            [
+                {"_key": key, "_from": source, "_to": target}
+                for key, source, target in entries
+            ],
+            raise_on_document_error=True,
+        )
+    db.collection("works_on").update(
+        {"_key": "alice_release", "role": "lead", "internal": "staffing note"}
+    )
+    db.collection("projects").update({"_key": "release", "internal": "planning note"})
+
+    cursor = db.aql.execute(
+        """
+        WITH people, teams, projects
+        LET matches = (
+            FOR vertex, edge IN 1..2 ANY @project works_on, member_of, depends_on
+                RETURN { vertex, edge }
+        )
+        LET vertices = UNION_DISTINCT([DOCUMENT(@project)], matches[*].vertex)
+        LET edges = UNIQUE(matches[*].edge)
+        FOR document IN APPEND(edges, vertices)
+            RETURN document
+        """,
+        bind_vars={"project": "projects/release"},
+        batch_size=3,
+    )
+    graph = adbrdf.arangodb_documents_to_rdf(
+        "project_neighborhood", cursor, Graph(), ignored_attributes={"internal"}
+    )
+
+    namespace = Namespace(dict(graph.namespaces())["project_neighborhood"])
+    alice = namespace["people#alice"]
+    bob = namespace["people#bob"]
+    carol = namespace["people#carol"]
+    platform = namespace["teams#platform"]
+    release = namespace["projects#release"]
+    auth = namespace["projects#auth"]
+    assignment = namespace["works_on#alice_release"]
+    assert set(graph) == {
+        (alice, namespace.name, Literal("Alice")),
+        (bob, namespace.name, Literal("Bob")),
+        (carol, namespace.name, Literal("Carol")),
+        (platform, namespace.name, Literal("Platform")),
+        (release, namespace.name, Literal("Release")),
+        (auth, namespace.name, Literal("Auth")),
+        (bob, namespace.works_on, release),
+        (bob, namespace.works_on, auth),
+        (carol, namespace.works_on, auth),
+        (alice, namespace.member_of, platform),
+        (bob, namespace.member_of, platform),
+        (release, namespace.depends_on, auth),
+        (assignment, RDF.type, RDF.Statement),
+        (assignment, RDF.subject, alice),
+        (assignment, RDF.predicate, namespace.works_on),
+        (assignment, RDF.object, release),
+        (assignment, namespace.role, Literal("lead")),
+    }
