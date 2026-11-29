@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from rdflib import RDF, Dataset, Graph, Literal, Namespace, URIRef
 
-from arango_rdf.typings import MissingEndpointPolicy
+from arango_rdf.typings import Json, MissingEndpointPolicy
 
 from .conftest import adbrdf, db
 
@@ -248,7 +248,7 @@ def test_export_edge_rejects_invalid_endpoint(
 
 
 def test_export_edge_uses_selected_literal_endpoint() -> None:
-    rows = [
+    rows: list[Json] = [
         {
             "_id": "knows/ab",
             "_key": "ab",
@@ -430,9 +430,9 @@ def test_export_project_neighborhood() -> None:
         "teams": [("platform", "Platform"), ("research", "Research")],
         "projects": [("release", "Release"), ("auth", "Auth"), ("search", "Search")],
     }
-    for collection, entries in vertices.items():
+    for collection, vertex_entries in vertices.items():
         db.create_collection(collection).insert_many(
-            [{"_key": key, "name": name} for key, name in entries],
+            [{"_key": key, "name": name} for key, name in vertex_entries],
             raise_on_document_error=True,
         )
 
@@ -452,11 +452,11 @@ def test_export_project_neighborhood() -> None:
         ],
         "depends_on": [("release_auth", "projects/release", "projects/auth")],
     }
-    for collection, entries in edges.items():
+    for collection, edge_entries in edges.items():
         db.create_collection(collection, edge=True).insert_many(
             [
                 {"_key": key, "_from": source, "_to": target}
-                for key, source, target in entries
+                for key, source, target in edge_entries
             ],
             raise_on_document_error=True,
         )
