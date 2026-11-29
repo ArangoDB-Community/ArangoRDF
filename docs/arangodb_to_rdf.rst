@@ -119,8 +119,9 @@ the edge ``knows/ab`` and its two endpoints, ``people/alice`` and
 
 Return one vertex or edge document per row. Each row needs ``_id`` in
 ``collection/key`` form and a matching ``_key``. Edges also need ``_from``
-and ``_to``. By default, the result must contain both endpoint documents
-for each edge. The order of the rows can vary.
+and ``_to`` pointing to vertex documents. By default, both vertices must
+appear in the result. The order of the rows can vary. For edge-to-edge
+references, use a graph or collection export.
 
 Export a live cursor
 ~~~~~~~~~~~~~~~~~~~~
@@ -138,8 +139,14 @@ Export a live cursor
    )
    graph.serialize("friends.ttl", format="turtle", encoding="utf-8")
 
-``friends_export`` supplies the name used in generated RDF URIs. The
-converter consumes the cursor once and adds statements to the supplied graph.
+The converter consumes the cursor once and adds statements to the supplied
+graph. It uses the configured database URL and the export name
+(``friends_export``) to generate URIs where it needs them. The database URL
+includes the database name. A vertex without a stored RDF URI can get a
+different URI if you change the server URL, database name, or export name.
+Keep those values consistent when comparing or merging exports that use
+generated URIs.
+
 ``ignored_attributes`` omits top-level properties while preserving document
 IDs, edge endpoints, and RDF metadata.
 
@@ -184,7 +191,9 @@ Both methods accept ``on_missing_endpoint``.
   warning with the number of edges skipped.
 - ``"fetch"`` reads each missing vertex by its document ID from the configured
   database. It adds the vertex and its properties using the same export
-  options, and raises an error if the vertex is unavailable.
+  options, and raises an error if the vertex is unavailable. The lookup uses
+  the database contents at export time. For example, an older JSON file may
+  be exported with Bob's current name if the file omits his vertex document.
 
 A missing or malformed ``_from`` or ``_to`` field raises an error in every
 mode. If conversion fails after adding statements, retry with a fresh target
@@ -206,6 +215,39 @@ that URI as the fourth term of the quad.
        "friends_export", "results.json", Dataset(), ignored_attributes={"type"}
    )
    dataset.serialize("friends.nq", format="nquads", encoding="utf-8")
+
+
+How edge properties appear in RDF
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An edge with no remaining properties is exported as a direct triple. For
+example, after ignoring the edge's only property, ``type``, the relationship
+can be written in Turtle as:
+
+.. code-block:: turtle
+
+   @base <http://localhost:8529/_db/_system/friends_export/> .
+
+   <people#alice> <knows> <people#bob> .
+
+If the edge also has ``since: "2020"``, ArangoRDF exports an
+``rdf:Statement`` resource for the relationship and attaches ``since``
+to that resource. This is called reification.
+
+.. code-block:: turtle
+
+   @base <http://localhost:8529/_db/_system/friends_export/> .
+   @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+   <knows#ab> a rdf:Statement ;
+       rdf:subject <people#alice> ;
+       rdf:predicate <knows> ;
+       rdf:object <people#bob> ;
+       <since> "2020" .
+
+A SPARQL pattern for the direct triple misses this second form. To query the
+relationship and its properties, match the statement resource through
+``rdf:subject``, ``rdf:predicate``, and ``rdf:object``.
 
 
 Conversion Options
