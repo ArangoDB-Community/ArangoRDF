@@ -1,7 +1,7 @@
 import os
 import subprocess
 from pathlib import Path
-from typing import Any, Dict, Set, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Set, Tuple, cast
 
 import pytest
 from arango import ArangoClient, DefaultHTTPClient
@@ -13,9 +13,12 @@ from rdflib import Literal, URIRef
 
 from arango_rdf import ArangoRDF
 
-con: Dict[str, Any]
-db: StandardDatabase
-adbrdf: ArangoRDF
+if TYPE_CHECKING:
+    # pytest_configure initializes these before test modules are imported.
+    con: Dict[str, Any] = {}
+    db = cast(StandardDatabase, None)
+    adbrdf = cast(ArangoRDF, None)
+
 PROJECT_DIR = Path(__file__).parent.parent
 
 
@@ -56,7 +59,6 @@ def pytest_configure(config: Any) -> None:
 
 @pytest.fixture(autouse=True)
 def reset_arango_db() -> None:
-    global db
     for g in db.graphs():
         db.delete_graph(g["name"], drop_collections=True)
 
@@ -66,7 +68,6 @@ def reset_arango_db() -> None:
 
 
 def arango_restore(path_to_data: str) -> None:
-    global con
     restore_prefix = "./tools/" if os.getenv("GITHUB_ACTIONS") else ""
     protocol = "http+ssl://" if "https://" in con["url"] else "tcp://"
     url = protocol + con["url"].partition("://")[-1]
@@ -89,7 +90,6 @@ def pytest_exception_interact(node: Any, call: Any, report: Any) -> None:
 
             graph_name = params.get("name")
             if graph_name:
-                global db
                 db.delete_graph(graph_name, drop_collections=True, ignore_missing=True)
 
     except AttributeError:
@@ -113,7 +113,6 @@ def get_meta_graph() -> RDFConjunctiveGraph:
 
 
 def get_adb_graph_count(name: str) -> Tuple[int, int]:
-    global db
     adb_graph = db.graph(name)
 
     e_cols = {col["edge_collection"] for col in adb_graph.edge_definitions()}
@@ -138,8 +137,6 @@ def subtract_graphs(rdf_graph_a: RDFGraph, rdf_graph_b: RDFGraph) -> RDFGraph:
 
 
 def get_uris(rdf_graph: RDFGraph, include_predicates: bool = False) -> Set[URIRef]:
-    global adbrdf
-
     unique_uris = set()
     for s, p, o in rdf_graph.triples((None, None, None)):
         if isinstance(s, URIRef):

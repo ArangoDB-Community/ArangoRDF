@@ -915,7 +915,7 @@ class ArangoRDF(AbstractArangoRDF):
         contextualize_statement_func = empty_func
         if contextualize_graph:
 
-            def contextualize_statement_func(
+            def contextualize_statement(
                 s_meta: RDFTermMeta,
                 p_meta: RDFTermMeta,
                 o_meta: RDFTermMeta,
@@ -925,6 +925,7 @@ class ArangoRDF(AbstractArangoRDF):
                     adb_docs, s_meta, p_meta, o_meta, sg_str
                 )
 
+            contextualize_statement_func = contextualize_statement
             self.__rdf_graph = self.__load_meta_ontology(self.__rdf_graph)
 
             with self._get_spinner_progress(
@@ -1184,7 +1185,7 @@ class ArangoRDF(AbstractArangoRDF):
         contextualize_statement_func = empty_func
         if contextualize_graph:
 
-            def contextualize_statement_func(
+            def contextualize_statement(
                 s_meta: RDFTermMeta,
                 p_meta: RDFTermMeta,
                 o_meta: RDFTermMeta,
@@ -1194,6 +1195,7 @@ class ArangoRDF(AbstractArangoRDF):
                     adb_docs, s_meta, p_meta, o_meta, sg_str
                 )
 
+            contextualize_statement_func = contextualize_statement
             self.__rdf_graph = self.__load_meta_ontology(self.__rdf_graph)
 
             if self.__predicate_collection is not None:

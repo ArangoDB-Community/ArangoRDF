@@ -49,7 +49,7 @@ Convert RDF Graphs to ArangoDB, and vice-versa.
 Requirements
 ============
 
-- Python 3.9+
+- Python 3.11+
 - ArangoDB 3.10+
 
 Installation
