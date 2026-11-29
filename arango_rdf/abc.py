@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 from abc import ABC
+from pathlib import Path
 from typing import Any, Iterable, Optional, Set, Tuple, Union
 
 from arango.graph import Graph as ADBGraph
@@ -64,6 +65,17 @@ class AbstractArangoRDF(ABC):
         self,
         name: str,
         documents: Iterable[Json],
+        rdf_graph: RDFGraph,
+        *,
+        ignored_attributes: Optional[Set[str]] = None,
+        namespace_collection_name: Optional[str] = None,
+    ) -> RDFGraph:
+        raise NotImplementedError  # pragma: no cover
+
+    def arangodb_json_to_rdf(
+        self,
+        name: str,
+        path: Union[str, Path],
         rdf_graph: RDFGraph,
         *,
         ignored_attributes: Optional[Set[str]] = None,

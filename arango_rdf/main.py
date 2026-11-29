@@ -490,6 +490,37 @@ class ArangoRDF(AbstractArangoRDF):
 
         return rdf_graph
 
+    def arangodb_json_to_rdf(
+        self,
+        name: str,
+        path: Union[str, Path],
+        rdf_graph: RDFGraph,
+        *,
+        ignored_attributes: Optional[Set[str]] = None,
+        namespace_collection_name: Optional[str] = None,
+    ) -> RDFGraph:
+        """Load a UTF-8 JSON array of documents and add their RDF statements.
+
+        The array is loaded into memory. Document requirements and export options
+        are the same as for ``arangodb_documents_to_rdf()``.
+        """
+        with Path(path).open(encoding="utf-8") as file:
+            try:
+                documents = json.load(file)
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                raise ValueError(f"Invalid JSON in {path}: {exc}") from exc
+
+        if not isinstance(documents, list):
+            raise ValueError(f"Expected a JSON array of documents in {path}")
+
+        return self.arangodb_documents_to_rdf(
+            name,
+            documents,
+            rdf_graph,
+            ignored_attributes=ignored_attributes,
+            namespace_collection_name=namespace_collection_name,
+        )
+
     def arangodb_collections_to_rdf(
         self,
         name: str,
