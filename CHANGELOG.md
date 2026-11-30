@@ -1,3 +1,28 @@
+## 2.0.1 (2026-11-30)
+
+### Fix
+
+* Typo. [Anthony Mahanna]
+
+### Other
+
+* Export AQL results to RDF from cursors and JSON files (#50) [Alex Petenchea]
+
+  Export the vertices and edges selected by an AQL query to RDF. Pass the live cursor or load the same result later from a JSON file.
+
+  ```python
+  from rdflib import Graph
+
+  cursor = db.aql.execute(query)
+  from_cursor = adbrdf.arangodb_documents_to_rdf("export", cursor, Graph())
+  from_file = adbrdf.arangodb_json_to_rdf("export", "results.json", Graph())
+
+  from_cursor.serialize("results.ttl", format="turtle")
+  ```
+
+  Each row must be a vertex or edge document. Both methods support `ignored_attributes`, `namespace_collection_name`, and `on_missing_endpoint` (`"error"`, `"skip"`, or `"fetch"`).
+
+
 ## 2.0.0 (2026-01-08)
 
 ### Other
