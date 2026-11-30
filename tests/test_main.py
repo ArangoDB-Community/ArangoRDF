@@ -4565,7 +4565,7 @@ def test_pgt_container(name: str, rdf_graph: RDFGraph) -> None:
 
 @pytest.mark.parametrize(
     "name",
-    [("TestGraph")],
+    ["TestGraph"],
 )
 def test_adb_doc_with_dict_property(name: str) -> None:
     db.delete_graph(name, ignore_missing=True, drop_collections=True)
@@ -4900,7 +4900,7 @@ def test_game_of_thrones_graph(
     db.delete_graph(name, drop_collections=True)
 
 
-@pytest.mark.parametrize("name", [("OPEN_INTELLIGENCE_ANGOLA")])
+@pytest.mark.parametrize("name", ["OPEN_INTELLIGENCE_ANGOLA"])
 def test_open_intelligence_graph(name: str) -> None:
     Datasets(db).load(name)
     v_count_1, e_count_1 = get_adb_graph_count(name)

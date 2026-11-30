@@ -2,14 +2,15 @@
 # -*- coding: utf-8 -*-
 
 from abc import ABC
-from typing import Any, Optional, Set, Tuple, Union
+from pathlib import Path
+from typing import Any, Iterable, Optional, Set, Tuple, Union
 
 from arango.graph import Graph as ADBGraph
 from rdflib import BNode
 from rdflib import Graph as RDFGraph
 from rdflib import URIRef
 
-from .typings import ADBMetagraph
+from .typings import ADBMetagraph, Json, MissingEndpointPolicy
 from .utils import Tree
 
 
@@ -58,6 +59,30 @@ class AbstractArangoRDF(ABC):
         include_adb_e_key_statements: bool,
         **adb_export_kwargs: Any,
     ) -> Tuple[RDFGraph, RDFGraph]:
+        raise NotImplementedError  # pragma: no cover
+
+    def arangodb_documents_to_rdf(
+        self,
+        name: str,
+        documents: Iterable[Json],
+        rdf_graph: RDFGraph,
+        *,
+        ignored_attributes: Optional[Set[str]] = None,
+        namespace_collection_name: Optional[str] = None,
+        on_missing_endpoint: MissingEndpointPolicy = "error",
+    ) -> RDFGraph:
+        raise NotImplementedError  # pragma: no cover
+
+    def arangodb_json_to_rdf(
+        self,
+        name: str,
+        path: Union[str, Path],
+        rdf_graph: RDFGraph,
+        *,
+        ignored_attributes: Optional[Set[str]] = None,
+        namespace_collection_name: Optional[str] = None,
+        on_missing_endpoint: MissingEndpointPolicy = "error",
+    ) -> RDFGraph:
         raise NotImplementedError  # pragma: no cover
 
     def arangodb_collections_to_rdf(
